@@ -157,6 +157,7 @@
                          width: 100%; background: #0b0b0bd9; border-radius: 6px;
                          max-height: 220px; overflow-y: auto; display: none; z-index: 10; }
     .connect-dropdown.open { display: block; }
+    #search-dropdown.pending .row, .connect-dropdown.pending .row { opacity: .55; cursor: wait; }
     .connect-dropdown .row { padding: 6px 10px; cursor: pointer; display: flex;
                               justify-content: space-between; gap: 8px; color: #ddd; }
     .connect-dropdown .row:hover, .connect-dropdown .row.active { background: #ffffff1a; }
@@ -1269,6 +1270,7 @@ let searchResults = [];
 let searchActive = -1;
 let searchGen = 0;      // invalidates stale in-flight lookups
 let searchTimer = null;
+let searchPickWhenReady = false;
 let highlightMarker = null;
 let highlightOverlayId = null;   // bare id currently claimed under "highlight" in overlayLabelOwners, or null
 // R20: true (unremapped) coords of the active highlight, kept alongside the
@@ -1431,6 +1433,11 @@ function researcherNote() {
 // ---- End search rows ----
 
 function renderSearchDropdown() {
+  searchDropdown.classList.remove("pending");
+  if (searchPickWhenReady && searchResults.length) {
+    selectSearchEntry(searchResults[0]);
+    return;
+  }
   searchDropdown.innerHTML = "";
   if (searchResults.length === 0) {
     const row = document.createElement("div");
@@ -1439,12 +1446,18 @@ function renderSearchDropdown() {
     searchDropdown.appendChild(row);
   } else {
     searchDropdown.appendChild(researcherNote());
-    searchResults.forEach((e, i) => searchDropdown.appendChild(researcherRow(e, i === searchActive, selectSearchEntry)));
+    const generation = searchGen;
+    const pick = e => { if (generation === searchGen) selectSearchEntry(e); };
+    searchResults.forEach((e, i) => searchDropdown.appendChild(researcherRow(e, i === searchActive, pick)));
   }
   searchDropdown.classList.add("open");
+  if (searchActive >= 0) searchDropdown.querySelector(".row.active")?.scrollIntoView({ block: "nearest" });
+  else searchDropdown.scrollTop = 0;
 }
 
 function closeSearchDropdown() {
+  searchPickWhenReady = false;
+  searchDropdown.classList.remove("pending");
   searchDropdown.classList.remove("open");
   searchDropdown.innerHTML = "";
   searchResults = [];
@@ -1479,6 +1492,13 @@ async function runSearch(query) {
 }
 
 searchInput.addEventListener("input", () => {
+  // Invalidate the old request and picks immediately, before the debounce.
+  // Keep the old rows visible while typing to avoid flashing the dropdown.
+  searchGen++;
+  searchResults = [];
+  searchActive = -1;
+  searchPickWhenReady = false;
+  searchDropdown.classList.add("pending");
   clearTimeout(searchTimer);
   const query = searchInput.value;
   searchTimer = setTimeout(() => runSearch(query), 150);
@@ -1486,6 +1506,7 @@ searchInput.addEventListener("input", () => {
 });
 
 searchInput.addEventListener("keydown", ev => {
+  if (ev.isComposing || ev.keyCode === 229) return;
   if (ev.key === "ArrowDown") {
     ev.preventDefault();
     if (searchResults.length) { searchActive = (searchActive + 1) % searchResults.length; renderSearchDropdown(); }
@@ -1500,6 +1521,7 @@ searchInput.addEventListener("keydown", ev => {
     ev.preventDefault();
     const pick = searchResults[searchActive >= 0 ? searchActive : 0];
     if (pick) selectSearchEntry(pick);
+    else if (searchDropdown.classList.contains("pending")) searchPickWhenReady = true;
   }
   // Escape is handled by the single document-level capture-phase priority
   // chain (see "keyboard shortcuts" (Task 4)), which calls
@@ -1507,7 +1529,13 @@ searchInput.addEventListener("keydown", ev => {
   // listener local to this input.
 });
 
-searchInput.addEventListener("blur", () => setTimeout(closeSearchDropdown, 100));
+// Row selection runs on mousedown and prevents blur. A real blur can
+// cancel immediately, without a timeout racing the next focus.
+searchInput.addEventListener("blur", () => {
+  clearTimeout(searchTimer);
+  searchGen++;
+  closeSearchDropdown();
+});
 
 // Rung 3/4 of the Escape priority chain for the top search box (info card
 // and help overlay -- rungs 1/2 -- live near their own elements below).
@@ -1548,8 +1576,13 @@ searchClearBtn.addEventListener("click", () => {
 // independent lookups (A and B) live at once.
 function createAuthorLookup(inputEl, dropdownEl, onSelect, kindEl = null) {
   let results = [], active = -1, gen = 0, timer = null, institutionResults = false;
+  let pickWhenReady = false;
 
   function render() {
+    dropdownEl.classList.remove("pending");
+    if (pickWhenReady && results.length) { select(results[0]); return; }
+    const generation = gen;
+    const pick = e => { if (generation === gen) select(e); };
     dropdownEl.innerHTML = "";
     if (results.length === 0) {
       const row = document.createElement("div");
@@ -1558,7 +1591,7 @@ function createAuthorLookup(inputEl, dropdownEl, onSelect, kindEl = null) {
       dropdownEl.appendChild(row);
     } else if (!institutionResults) {
       dropdownEl.appendChild(researcherNote());
-      results.forEach((e, i) => dropdownEl.appendChild(researcherRow(e, i === active, select)));
+      results.forEach((e, i) => dropdownEl.appendChild(researcherRow(e, i === active, pick)));
     } else {
       // institutions from OpenAlex autocomplete: name and place hint
       results.forEach((e, i) => {
@@ -1569,14 +1602,18 @@ function createAuthorLookup(inputEl, dropdownEl, onSelect, kindEl = null) {
         const n = document.createElement("span");
         n.className = "n"; n.textContent = e[5].toLocaleString();
         row.append(name, n);
-        row.addEventListener("mousedown", ev => { ev.preventDefault(); select(e); });
+        row.addEventListener("mousedown", ev => { ev.preventDefault(); pick(e); });
         dropdownEl.appendChild(row);
       });
     }
     dropdownEl.classList.add("open");
+    if (active >= 0) dropdownEl.querySelector(".row.active")?.scrollIntoView({ block: "nearest" });
+    else dropdownEl.scrollTop = 0;
   }
 
   function close() {
+    pickWhenReady = false;
+    dropdownEl.classList.remove("pending");
     dropdownEl.classList.remove("open");
     dropdownEl.innerHTML = "";
     results = []; active = -1;
@@ -1623,11 +1660,15 @@ function createAuthorLookup(inputEl, dropdownEl, onSelect, kindEl = null) {
     onSelect(null);            // typing invalidates any prior selection
     // the previous matches stay up until the new ones arrive (closing here
     // made the dropdown blink on every keystroke); gen discards late replies
+    results = []; active = -1;
+    pickWhenReady = false;
+    dropdownEl.classList.add("pending");
     clearTimeout(timer);
     const query = inputEl.value;
     timer = setTimeout(() => run(query), 150);
   });
   inputEl.addEventListener("keydown", ev => {
+    if (ev.isComposing || ev.keyCode === 229) return;
     if (ev.key === "ArrowDown") {
       ev.preventDefault();
       if (results.length) { active = (active + 1) % results.length; render(); }
@@ -1641,16 +1682,13 @@ function createAuthorLookup(inputEl, dropdownEl, onSelect, kindEl = null) {
       ev.preventDefault();
       const pick = results[active >= 0 ? active : 0];
       if (pick) select(pick);
+      else if (dropdownEl.classList.contains("pending")) pickWhenReady = true;
     }
     // Escape is handled by the single document-level capture-phase priority
     // chain below (see "keyboard shortcuts" (Task 4)), which calls escape()
     // exposed below instead of a listener local to this input.
   });
-  inputEl.addEventListener("blur", () => {
-    clearTimeout(timer);
-    gen++;
-    setTimeout(close, 100);
-  });
+  inputEl.addEventListener("blur", pause);
 
   function isOpen() { return dropdownEl.classList.contains("open"); }
   function escape() {
@@ -7495,6 +7533,7 @@ helpOverlay.addEventListener("click", ev => { if (ev.target === helpOverlay) clo
 // keydown handlers.
 document.addEventListener("keydown", ev => {
   if (ev.key === "Escape") {
+    if (ev.isComposing || ev.keyCode === 229) return;
     if (shareOverlay.classList.contains("open")) {
       ev.preventDefault(); ev.stopPropagation();
       closeShare();
@@ -7504,7 +7543,7 @@ document.addEventListener("keydown", ev => {
     } else if (helpOverlay.classList.contains("open")) {
       ev.preventDefault(); ev.stopPropagation();
       closeHelp();
-    } else if (searchDropdown.classList.contains("open")) {
+    } else if (searchDropdown.classList.contains("open") || searchDropdown.classList.contains("pending")) {
       ev.preventDefault(); ev.stopPropagation();
       searchDropdownEscape();
     } else if (connectALookup.isOpen()) {
