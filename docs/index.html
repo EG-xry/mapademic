@@ -143,6 +143,9 @@
     #connect-panel > * { flex-shrink: 0; }
     #connect-panel.open { display: flex; }
     .connect-row { position: relative; }
+    .connect-context { display: block; padding: 4px 8px; font: 11px/1.4 system-ui;
+                       color: #bfd5c8; overflow-wrap: anywhere; background: #101714ed; }
+    .connect-context:empty { display: none; }
     .connect-row > label { display: block; color: #bbb; font: 12px system-ui; margin-bottom: 4px; }
     .connect-kind, #connect-from-kind { background: #111; color: #ddd; border: 1px solid #555;
                          border-radius: 4px; padding: 3px; font: inherit; }
@@ -1600,7 +1603,7 @@ function createAuthorLookup(inputEl, dropdownEl, onSelect, kindEl = null) {
     // stripId so every connect selection stores a bare id, same as infoCard's
     // "Connect from here" and the hash-restore path -- keeps connectA/connectB
     // uniform no matter which route filled them.
-    onSelect({ id: stripId(id), name, xw, yw });
+    onSelect({ id: stripId(id), name, xw, yw, institution: entryInstitution(e) });
   }
 
   async function run(query) {
@@ -1921,7 +1924,28 @@ function invalidateConnectSelections() {
   clearPath();
   syncConnectGroupUI();
 }
+// The displayed name alone can refer to several profiles, even at one school.
+// A restored URL only carries IDs, so the caption works without a snapshot row.
+function syncConnectContext(input, selection) {
+  const id = input.id + "-context";
+  let caption = document.getElementById(id);
+  if (!caption && !selection) return;
+  if (!caption) {
+    caption = document.createElement("span");
+    caption.className = "connect-context";
+    caption.id = id;
+    input.after(caption);
+    input.setAttribute("aria-describedby", id);
+  }
+  const institution = selection?.institution;
+  caption.textContent = selection
+    ? (institution ? `Last known: ${institution} · ` : "") + selection.id
+    : "";
+}
 function syncConnectGroupUI() {
+  syncConnectContext(connectAInput, connectA);
+  syncConnectContext(connectBInput, connectB);
+  for (const row of extraConnectRows) syncConnectContext(row.input, row.selection);
   const kinds = [connectFromKind, connectToKind, ...extraConnectRows.map(row => row.kind)];
   connectScope.hidden = !kinds.some(kind => kind.value === "institution");
   const targetInstitution = connectToKind.value === "institution";
@@ -2029,6 +2053,8 @@ function refreshConnectGroupResults() {
   note.textContent = "Shared lines are drawn once. Select a pair to see its steps.";
   const list = document.createElement("div"); list.className = "connect-pair-list";
   const byKey = new Map(group.results.map(result => [groupPairKey(result), result]));
+  const labels = group.endpoints.map(e => group.endpoints.some(other => other !== e && other.name === e.name)
+    ? `${e.name} (${e.id})` : e.name);
   for (let source = 0; source < group.endpoints.length; source++) {
     for (let target = source + 1; target < group.endpoints.length; target++) {
       const key = `${source}:${target}`, result = byKey.get(key);
@@ -2036,7 +2062,7 @@ function refreshConnectGroupResults() {
       button.setAttribute("data-connect-control", `pair-${key}`);
       button.setAttribute("aria-pressed", String(group.focused === key));
       const name = document.createElement("span");
-      name.textContent = `${group.endpoints[source].name} ↔ ${group.endpoints[target].name}`;
+      name.textContent = `${labels[source]} ↔ ${labels[target]}`;
       const status = document.createElement("span"); status.className = "pair-count";
       status.textContent = !result ? group.running ? "Waiting" : "Not checked"
         : result.status === "found" ? hopsText(result.hops)
@@ -3814,11 +3840,11 @@ async function restoreFromHash(parsed) {
     const [nameA, nameB] = await Promise.all([fetchConnectStartName(bareA), fetchDisplayName(bareB)]);
     if (pStale()) return;
     connectFromKind.value = /^I\d+$/.test(bareA) ? "institution" : "researcher";
-    syncConnectStartUI();
     connectAInput.value = nameA;
     connectBInput.value = nameB;
     connectA = { id: bareA, name: nameA };
     connectB = { id: bareB, name: nameB };
+    syncConnectStartUI();
     // Current releases search in the browser. Only old researcher pairs
     // should ever try waking the optional legacy backend.
     const meta = await pathsMeta();
@@ -6881,9 +6907,9 @@ infoCardConnectBtn.addEventListener("click", () => {
   connectToggle.classList.add("active");
   connectFromKind.value = "researcher";
   connectALookup.escape();
-  syncConnectStartUI();
   connectAInput.value = name;
   connectA = { id: bareId, name, xw, yw };   // bare id, same shape createAuthorLookup's select() now hands to onSelect
+  syncConnectStartUI();
   pendingP = null;
   connectBInput.focus();
 });

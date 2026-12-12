@@ -178,3 +178,22 @@ test('group map links preserve camera and endpoint IDs while ordinary author and
  c.activeG=null;c.pendingG=ids;c.writeHash();assert.equal(writes.at(-1),'#2.00/0.00000/0.00000&g=A1,I2,A3');
  c.pendingG=null;c.writeHash();assert.equal(writes.at(-1),'#2.00/0.00000/0.00000&a=A9&p=A8,A7');assert.deepEqual(ids,['A1','I2','A3']);
 });
+
+test('Connect captions distinguish namesakes and clear when the input changes', () => {
+  const elements = new Map();
+  const document = { getElementById: id => elements.get(id), createElement: () => ({}) };
+  const c = vm.createContext({ document });
+  vm.runInContext(section('function syncConnectContext(', 'function syncConnectGroupUI('), c);
+  const input = { id: 'extra', after: el => elements.set(el.id, el),
+    setAttribute(key, value) { this[key] = value; } };
+  c.syncConnectContext(input, { name:'Lee', id:'A12', institution:'Utrecht' });
+  const caption = elements.get(input['aria-describedby']);
+  assert.equal(caption.textContent, 'Last known: Utrecht · A12');
+  c.syncConnectContext(input, { name:'Lee', id:'A15', institution:'Utrecht' });
+  assert.match(caption.textContent, /A15$/);
+  c.syncConnectContext(input, null);
+  assert.equal(caption.textContent, '');
+  c.syncConnectContext(input, { id:'M12', name:'Lee' });
+  assert.equal(caption.textContent, 'M12');
+  assert.equal(elements.size, 1);
+});
