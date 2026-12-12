@@ -29,7 +29,11 @@ Lall to Amy Dittmar, one shared paper per step.*
 
 - Continuous zoom z0-11, with native pre-rendered tiles through z10.
 - Author search across all 8.40M names, served from prefix-sharded JSON
-  indexed by first and last name token.
+  indexed by first and last name token. Choose **Filter by institution** or type
+  `Wei Wang @ Stanford` in any researcher field. The filter matches word prefixes
+  in the snapshot’s last-known institution and keeps sharing tied to profile IDs.
+  **More** and **Back** page through matches. Clear the filter to include records
+  without an institution. Institution-only searches still use OpenAlex autocomplete.
 - Hover and click for author details, enriched live from the OpenAlex API.
 - Coauthor rays for a searched author, and a shortest-path overlay between
   two authors that prefers routes avoiding likely name mix-ups in OpenAlex.

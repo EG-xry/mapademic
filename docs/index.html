@@ -172,6 +172,12 @@
     .row.researcher .inst { min-width: 0; }
     .row.researcher .inst.unknown { color: #666; font-style: italic; }
     .row.researcher .n { flex: none; }
+    .researcher-tools { display: flex; align-items: center; gap: 6px; padding: 3px 8px;
+                        font-size: 11px; color: #bbc5c1; flex-wrap: wrap; }
+    .researcher-tools button { font: inherit; color: #abdcbc; background: none; border: 0;
+                               padding: 6px 2px; cursor: pointer; }
+    .researcher-tools button:hover { text-decoration: underline; }
+    .researcher-tools span { margin-left: auto; font-variant-numeric: tabular-nums; }
     .dd-note { padding: 5px 10px 2px; color: #777; font-size: 11px; }
     .connect-actions { display: flex; gap: 6px; }
     .connect-actions button { flex: 1; background: #0b0b0bd9; color: #ddd;
@@ -394,6 +400,8 @@
       #search-input, .connect-row input { padding-top: 9px; padding-bottom: 9px; }
       #connect-toggle, #share-btn, .connect-actions button { min-height: 40px; font-size: 14px; }
       #search-dropdown { max-height: 45dvh; }
+      .researcher-tools { font-size: 13px; }
+      .researcher-tools button { min-height: 36px; }
       .connect-dropdown { max-height: 40dvh; }
       #search-dropdown .row, .connect-dropdown .row { padding: 10px 12px; font-size: 14px; }
       .row.researcher .meta, .dd-note { font-size: 12px; }
@@ -512,7 +520,7 @@
       <section>
         <h3>Controls</h3>
         <ul>
-          <li>Search finds one researcher and draws rays to their top
+          <li>Search by name, or enter a name followed by @ and part of a last-known institution (for example, Wei Wang @ Stanford). Search finds one researcher and draws rays to their top
             coauthorships, colored by community membership - a ray's
             gradient means it crosses between fields. Rays work standalone,
             straight from OpenAlex, with no companion server required.</li>
@@ -1245,35 +1253,42 @@ function tokenMatch(queryTokens, entryTokens) {
 // Then buckets into three ranked groups: (1) entry norm starts with the
 // full query norm; (2) tokenMatch passed AND the first query token
 // prefix-matches the entry's first token; (3) any other tokenMatch hit.
-// cited desc within each group; top 12 overall.
+// Cited descending within each group. The UI pages the resulting matches.
 // NOTE: bare-surname queries (e.g. "sejnowski") only reach the right entry
 // once the production index is rebuilt with Task 1's last-token shards
 // (Task 5) -- lookupSearchShard today still only buckets by first token, so
 // tokenMatch here can be willing to match a surname-only query while the
 // shard lookup upstream never hands it the entry to test in the first place.
-function rankSearchEntries(entries, norm) {
+function rankSearchEntries(entries, norm, institution = "") {
+  const terms = institution.split(" ").filter(Boolean);
   const seen = new Set();
   const queryTokens = norm.split(" ").filter(Boolean);
   const g1 = [], g2 = [], g3 = [];
   for (const e of entries) {
     if (seen.has(e[2])) continue;
     seen.add(e[2]);
-    if (e[0].startsWith(norm)) { g1.push(e); continue; }
-    const entryTokens = e[0].split(" ").filter(Boolean);
-    if (!tokenMatch(queryTokens, entryTokens)) continue;
-    if (entryTokens[0].startsWith(queryTokens[0])) g2.push(e);
+    const prefix = e[0].startsWith(norm);
+    const entryTokens = prefix ? null : e[0].split(" ").filter(Boolean);
+    if (!prefix && !tokenMatch(queryTokens, entryTokens)) continue;
+    if (terms.length) {
+      const words = normalize(entryInstitution(e) || "").split(" ");
+      if (!terms.every(term => words.some(word => word.startsWith(term)))) continue;
+    }
+    if (prefix) g1.push(e);
+    else if (entryTokens[0].startsWith(queryTokens[0])) g2.push(e);
     else g3.push(e);
   }
   g1.sort((a, b) => b[5] - a[5]);
   g2.sort((a, b) => b[5] - a[5]);
   g3.sort((a, b) => b[5] - a[5]);
-  return [...g1, ...g2, ...g3].slice(0, 12);
+  return [...g1, ...g2, ...g3];
 }
 
 const searchInput = document.getElementById("search-input");
 const searchDropdown = document.getElementById("search-dropdown");
 const searchClearBtn = document.getElementById("search-clear");
 let searchResults = [];
+let searchPage = null;
 let searchActive = -1;
 let searchGen = 0;      // invalidates stale in-flight lookups
 let searchTimer = null;
@@ -1403,6 +1418,59 @@ function setSearchHighlight(id, name, xw, yw) {
 // snapshot (pipeline/build_index.py), absent when OpenAlex has none and in
 // shards built before it. Several researchers often share a name, so each
 // row shows it under the name, beside the labelled citation count.
+// Split before normalization so affiliation text never changes the shard keys.
+function researcherQuery(value) {
+  const [name, ...school] = value.split("@");
+  return { norm: normalize(name), institution: normalize(school.join(" ")) };
+}
+const RESEARCHER_PAGE_SIZE = 12;
+function researcherPage(matches, query) {
+  return { matches, query, start: 0 };
+}
+function pageRows(page) {
+  return page.matches.slice(page.start, page.start + RESEARCHER_PAGE_SIZE);
+}
+function researcherTools(input, dropdown, page, update) {
+  if (!page || page.query !== input.value) return;
+  const filtered = page.query.includes("@");
+  const count = page.matches.length;
+  if (!filtered && count < 2) return;
+  const bar = document.createElement("div");
+  bar.className = "researcher-tools";
+  function button(label, action, shortcut) {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.textContent = label;
+    // The input retains focus. Keyboard users can type @ or page in place.
+    el.tabIndex = -1;
+    if (shortcut) {
+      el.className = shortcut;
+      el.title = shortcut;
+    }
+    el.addEventListener("mousedown", ev => ev.preventDefault());
+    el.addEventListener("click", () => {
+      if (input.value === page.query && bar.isConnected) action();
+    });
+    bar.append(el);
+  }
+  button(filtered ? "Clear institution" : "Filter by institution", () => {
+    input.value = page.query.split("@")[0].trimEnd() + (filtered ? "" : " @ ");
+    input.focus();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const range = document.createElement("span");
+  const end = Math.min(count, page.start + RESEARCHER_PAGE_SIZE);
+  range.textContent = count > RESEARCHER_PAGE_SIZE ? `${page.start + 1}–${end} of ${count}` : `${count} found`;
+  bar.append(range);
+  function move(delta) {
+    page.start += delta;
+    update(pageRows(page));
+    dropdown.scrollTop = 0;
+  }
+  if (page.start) button("Back", () => move(-RESEARCHER_PAGE_SIZE), "PageUp");
+  if (end < count) button("More", () => move(RESEARCHER_PAGE_SIZE), "PageDown");
+  dropdown.appendChild(bar);
+}
 function entryInstitution(e) {
   return typeof e[6] === "string" && e[6] ? e[6] : null;
 }
@@ -1440,6 +1508,11 @@ function researcherNote() {
 
 function renderSearchDropdown() {
   searchDropdown.innerHTML = "";
+  researcherTools(searchInput, searchDropdown, searchPage, rows => {
+    searchResults = rows;
+    searchActive = -1;
+    renderSearchDropdown();
+  });
   if (searchResults.length === 0) {
     const row = document.createElement("div");
     row.className = "row empty";
@@ -1456,6 +1529,7 @@ function closeSearchDropdown() {
   searchDropdown.classList.remove("open");
   searchDropdown.innerHTML = "";
   searchResults = [];
+  searchPage = null;
   searchActive = -1;
 }
 
@@ -1477,11 +1551,13 @@ function selectSearchEntry(e) {
 
 async function runSearch(query) {
   const gen = ++searchGen;
-  const norm = normalize(query);
+  const { norm, institution } = researcherQuery(query);
   if (!norm) { closeSearchDropdown(); return; }
   const entries = await lookupSearchShard(norm);
   if (gen !== searchGen) return;    // a newer query took over
-  searchResults = rankSearchEntries(entries, norm);
+  searchPage = researcherPage(rankSearchEntries(entries, norm, institution), query);
+  searchResults = pageRows(searchPage);
+  searchDropdown.scrollTop = 0;
   searchActive = -1;
   renderSearchDropdown();
 }
@@ -1559,6 +1635,11 @@ function createAuthorLookup(inputEl, dropdownEl, onSelect, kindEl = null) {
 
   function render() {
     dropdownEl.innerHTML = "";
+    if (!institutionResults) researcherTools(inputEl, dropdownEl, page, rows => {
+      results = rows;
+      active = -1;
+      render();
+    });
     if (results.length === 0) {
       const row = document.createElement("div");
       row.className = "row empty";
@@ -1588,6 +1669,7 @@ function createAuthorLookup(inputEl, dropdownEl, onSelect, kindEl = null) {
     dropdownEl.classList.remove("open");
     dropdownEl.innerHTML = "";
     results = []; active = -1;
+    page = null;
   }
 
   function select(e) {
@@ -1603,15 +1685,18 @@ function createAuthorLookup(inputEl, dropdownEl, onSelect, kindEl = null) {
     onSelect({ id: stripId(id), name, xw, yw });
   }
 
+  let page = null;
   async function run(query) {
     const g = ++gen;
-    const norm = normalize(query);
+    const institution = kindEl && kindEl.value === "institution";
+    const { norm, institution: filter } = institution ? { norm: normalize(query) } : researcherQuery(query);
     if (!norm) { close(); return; }
     try {
-      const institution = kindEl && kindEl.value === "institution";
       const entries = institution ? await fetchInstitutionMatches(query) : await lookupSearchShard(norm);
       if (g !== gen) return;
-      results = institution ? entries : rankSearchEntries(entries, norm);
+      page = institution ? null : researcherPage(rankSearchEntries(entries, norm, filter), query);
+      results = institution ? entries : pageRows(page);
+      dropdownEl.scrollTop = 0;
       institutionResults = !!institution;
       active = -1;
       render();
@@ -7552,6 +7637,12 @@ document.addEventListener("keydown", ev => {
       clearIsolate();
     }
     return;
+  }
+  if (!ev.isComposing && (ev.key === "PageUp" || ev.key === "PageDown")) {
+    const dropdown = ev.target === searchInput ? searchDropdown
+      : ev.target.closest?.(".connect-row")?.querySelector(".connect-dropdown");
+    const button = dropdown?.querySelector(`.researcher-tools .${ev.key}`);
+    if (button) { ev.preventDefault(); button.click(); return; }
   }
   const tag = ev.target && ev.target.tagName;
   const typing = tag === "INPUT" || tag === "TEXTAREA" || (ev.target && ev.target.isContentEditable);
