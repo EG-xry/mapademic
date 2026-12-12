@@ -44,6 +44,9 @@ Lall to Amy Dittmar, one shared paper per step.*
   endpoints, and lets users select a pair to inspect its steps and papers.
   Stop preserves completed results; unavailable, bounded, and failed searches
   retain distinct statuses. The existing map controls and positions are used.
+- **Compare map areas** (Alt+M) in researcher dropdowns shows the coauthorship
+  community and profile ID of each visible result. It reads map label tiles on
+  demand. Areas help distinguish namesakes but cannot verify identity.
 - Shareable URLs encode the view, active search, path, or group selections.
   Group links retain endpoint IDs, not a frozen set of live institution members.
 - Display settings: brightness, contrast, saturation, label density, author

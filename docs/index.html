@@ -173,6 +173,11 @@
     .row.researcher .inst.unknown { color: #666; font-style: italic; }
     .row.researcher .n { flex: none; }
     .dd-note { padding: 5px 10px 2px; color: #777; font-size: 11px; }
+    .compare-areas { display: block; color: #abdcbc; cursor: pointer; padding: 5px 0;
+                     font: inherit; border: none; background: none; }
+    .compare-areas:hover { text-decoration: underline; }
+    .compare-areas:disabled { color: #adc0b3; cursor: default; }
+    .researcher-area { color: #bbcfda; font: 11px/1.4 system-ui; margin-top: 4px; }
     .connect-actions { display: flex; gap: 6px; }
     .connect-actions button { flex: 1; background: #0b0b0bd9; color: #ddd;
                                border: 1px solid #333; border-radius: 6px;
@@ -1409,6 +1414,42 @@ function entryInstitution(e) {
 function citationsText(n) {
   return `${n.toLocaleString()} citation${n === 1 ? "" : "s"}`;
 }
+// Compare only the visible page, on request. Resolve the exact ID in its
+// label tile, never the nearest dot. Keep successful hints across arrow-key
+// redraws for as long as the search shard still holds this entry.
+const researcherEntries = new WeakMap();
+const researcherAreas = new WeakMap();
+function displayResearcherArea(row, entry, area) {
+  const detail = document.createElement("div");
+  detail.className = "researcher-area";
+  detail.textContent = (area ? `Map area: ${area}` : "Map area unavailable") + ` · ${stripId(entry[2])}`;
+  row.querySelector(".researcher-area")?.remove();
+  row.append(detail);
+}
+async function compareResearcherAreas(button) {
+  if (!button.isConnected || button.disabled) return;
+  const rows = [...button.closest(".dd-note").parentElement.querySelectorAll(".row.researcher")];
+  button.disabled = true;
+  button.textContent = "Looking up map areas…";
+  let missing = false;
+  await pooled(rows.map(row => async () => {
+    if (!row.isConnected) return;
+    const entry = researcherEntries.get(row);
+    if (!entry || researcherAreas.has(entry)) return;
+    const [, , id, xw, yw] = entry;
+    let area = null;
+    try {
+      const [hit] = await Promise.all([fetchZ9Entry(stripId(id), xw, yw), legendLoaded]);
+      if (hit) area = areaName(hit[5], hit[6]);
+    } catch { /* Keep the ID available when a tile is missing. */ }
+    if (area) researcherAreas.set(entry, area);
+    else missing = true;
+    if (row.isConnected) displayResearcherArea(row, entry, area);
+  }), 3);
+  if (!button.isConnected) return;
+  button.disabled = !missing;
+  button.textContent = missing ? "Retry missing map areas" : "Map areas shown below";
+}
 function researcherRow(e, active, onPick) {
   const row = document.createElement("div");
   row.className = "row researcher" + (active ? " active" : "");
@@ -1425,6 +1466,8 @@ function researcherRow(e, active, onPick) {
   meta.className = "meta";
   meta.append(inst, n);
   row.append(name, meta);
+  researcherEntries.set(row, e);
+  if (researcherAreas.has(e)) displayResearcherArea(row, e, researcherAreas.get(e));
   row.addEventListener("mousedown", ev => { ev.preventDefault(); onPick(e); });
   return row;
 }
@@ -1434,6 +1477,15 @@ function researcherNote() {
   const note = document.createElement("div");
   note.className = "dd-note";
   note.textContent = "Last-known institutions in the snapshot";
+  const compare = document.createElement("button");
+  compare.type = "button";
+  compare.tabIndex = -1;
+  compare.className = "compare-areas";
+  compare.textContent = "Compare map areas";
+  compare.title = "Show coauthorship communities and profile IDs (Alt+M)";
+  compare.addEventListener("mousedown", ev => ev.preventDefault());
+  compare.addEventListener("click", () => compareResearcherAreas(compare));
+  note.append(compare);
   return note;
 }
 // ---- End search rows ----
@@ -7486,6 +7538,15 @@ helpClose.addEventListener("click", closeHelp);
 // Click-outside: only a click on the backdrop itself (not the card, which is
 // a child and thus a different ev.target) closes the overlay.
 helpOverlay.addEventListener("click", ev => { if (ev.target === helpOverlay) closeHelp(); });
+
+// Keep focus in the search box while comparing matches.
+document.addEventListener("keydown", ev => {
+  if (!ev.altKey || ev.code !== "KeyM" || ev.isComposing) return;
+  const dropdown = ev.target === searchInput ? searchDropdown
+    : ev.target.closest?.(".connect-row")?.querySelector(".connect-dropdown");
+  const button = dropdown?.querySelector(".compare-areas");
+  if (button) { ev.preventDefault(); button.click(); }
+});
 
 // ---- Task 4 (night-polish): keyboard shortcuts ----
 // Single document-level capture-phase listener -- the sole owner of Escape,
