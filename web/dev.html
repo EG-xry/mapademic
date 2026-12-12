@@ -1658,7 +1658,8 @@ function createAuthorLookup(inputEl, dropdownEl, onSelect, kindEl = null) {
   inputEl.addEventListener("input", () => {
     gen++;                    // invalidate an older request during the debounce
     onSelect(null);            // typing invalidates any prior selection
-    // Old rows stay visible, but cannot be picked by keyboard or pointer.
+    // the previous matches stay up until the new ones arrive (closing here
+    // made the dropdown blink on every keystroke); gen discards late replies
     results = []; active = -1;
     pickWhenReady = false;
     dropdownEl.classList.add("pending");
@@ -7531,8 +7532,8 @@ helpOverlay.addEventListener("click", ev => { if (ev.target === helpOverlay) clo
 // branches that used to live in searchInput's and createAuthorLookup's own
 // keydown handlers.
 document.addEventListener("keydown", ev => {
-  if (ev.isComposing || ev.keyCode === 229) return;
   if (ev.key === "Escape") {
+    if (ev.isComposing || ev.keyCode === 229) return;
     if (shareOverlay.classList.contains("open")) {
       ev.preventDefault(); ev.stopPropagation();
       closeShare();
