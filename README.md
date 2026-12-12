@@ -391,6 +391,14 @@ its own probes `localhost:8000`.
 Everything under `data/` is a pipeline checkpoint or output and is
 git-ignored; nothing large is committed to this repository.
 
+## Narrow researcher results
+
+Choose **Filter by institution** or type
+`Wei Wang @ Stanford` in any researcher field. The filter matches word prefixes
+in the snapshot’s last-known institution and keeps sharing tied to profile IDs.
+**More** and **Back** page through matches. Clear the filter to include records
+without an institution. Institution-only searches still use OpenAlex autocomplete.
+
 ## Connect from an institution
 
 In **Connect**, change **From** to **Institution**, search and select the
