@@ -182,19 +182,20 @@ test('group map links preserve camera and endpoint IDs while ordinary author and
 test('Connect captions distinguish namesakes and clear when the input changes', () => {
   const elements = new Map();
   const document = { getElementById: id => elements.get(id), createElement: () => ({}) };
-  const c = vm.createContext({ document });
+  const selectedResearcherRows = new WeakMap();
+  const c = vm.createContext({ document, selectedResearcherRows, stripId: id => id, entryInstitution: e => e[6] });
   vm.runInContext(section('function syncConnectContext(', 'function syncConnectGroupUI('), c);
   const input = { id: 'extra', after: el => elements.set(el.id, el),
     setAttribute(key, value) { this[key] = value; } };
-  const lookup = { institutionFor: id => id.startsWith('A') ? 'Utrecht' : null };
-  c.syncConnectContext(input, { name:'Lee', id:'A12' }, lookup);
+  selectedResearcherRows.set(input, ['', 'Lee', 'A12', 0, 0, 1, 'Utrecht']);
+  c.syncConnectContext(input, { name:'Lee', id:'A12' });
   const caption = elements.get(input['aria-describedby']);
   assert.equal(caption.textContent, 'Last known: Utrecht · A12');
-  c.syncConnectContext(input, { name:'Lee', id:'A15' }, lookup);
+  c.syncConnectContext(input, { name:'Lee', id:'A15' });
   assert.match(caption.textContent, /A15$/);
   c.syncConnectContext(input, null);
   assert.equal(caption.textContent, '');
-  c.syncConnectContext(input, { id:'M12', name:'Lee' }, lookup);
+  c.syncConnectContext(input, { id:'M12', name:'Lee' });
   assert.equal(caption.textContent, 'M12');
   assert.equal(elements.size, 1);
 });

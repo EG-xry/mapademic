@@ -1409,6 +1409,8 @@ function setSearchHighlight(id, name, xw, yw) {
 function entryInstitution(e) {
   return typeof e[6] === "string" && e[6] ? e[6] : null;
 }
+// Keep snapshot context local to its input without changing the selection API.
+const selectedResearcherRows = new WeakMap();
 function citationsText(n) {
   return `${n.toLocaleString()} citation${n === 1 ? "" : "s"}`;
 }
@@ -1593,13 +1595,8 @@ function createAuthorLookup(inputEl, dropdownEl, onSelect, kindEl = null) {
     results = []; active = -1;
   }
 
-  // Keep presentation-only snapshot information local to this input.
-  let lastRow = null;
-  function institutionFor(id) {
-    return lastRow && stripId(lastRow[2]) === id ? entryInstitution(lastRow) : null;
-  }
   function select(e) {
-    lastRow = e;
+    selectedResearcherRows.set(inputEl, e);
     const [, name, id, xw, yw] = e;   // entry shape: [norm, display_name, id, xw, yw, cited, institution?]
     clearTimeout(timer);   // R32: same stale-reopen fix as selectSearchEntry
     gen++;
@@ -1678,7 +1675,7 @@ function createAuthorLookup(inputEl, dropdownEl, onSelect, kindEl = null) {
     onSelect(null);
   }
   function pause() { clearTimeout(timer); gen++; close(); }
-  return { isOpen, escape, pause, select, institutionFor };
+  return { isOpen, escape, pause, select };
 }
 
 // ---- Multi-endpoint Connect engine ----
@@ -1932,7 +1929,7 @@ function invalidateConnectSelections() {
 }
 // The displayed name alone can refer to several profiles, even at one school.
 // A restored URL only carries IDs, so the caption works without a snapshot row.
-function syncConnectContext(input, selection, lookup) {
+function syncConnectContext(input, selection) {
   const id = input.id + "-context";
   let caption = document.getElementById(id);
   if (!caption && !selection) return;
@@ -1943,15 +1940,16 @@ function syncConnectContext(input, selection, lookup) {
     input.after(caption);
     input.setAttribute("aria-describedby", id);
   }
-  const institution = selection && lookup.institutionFor(selection.id);
+  const row = selectedResearcherRows.get(input);
+  const institution = row && selection && stripId(row[2]) === selection.id ? entryInstitution(row) : null;
   caption.textContent = selection
     ? (institution ? `Last known: ${institution} · ` : "") + selection.id
     : "";
 }
 function syncConnectGroupUI() {
-  syncConnectContext(connectAInput, connectA, connectALookup);
-  syncConnectContext(connectBInput, connectB, connectBLookup);
-  for (const row of extraConnectRows) syncConnectContext(row.input, row.selection, row.lookup);
+  syncConnectContext(connectAInput, connectA);
+  syncConnectContext(connectBInput, connectB);
+  for (const row of extraConnectRows) syncConnectContext(row.input, row.selection);
   const kinds = [connectFromKind, connectToKind, ...extraConnectRows.map(row => row.kind)];
   connectScope.hidden = !kinds.some(kind => kind.value === "institution");
   const targetInstitution = connectToKind.value === "institution";
