@@ -1704,14 +1704,23 @@ async function searchConnectGroup(meta, endpoints, { isStale = () => false, onPr
     multiConnectCheck(isStale);
     if (onProgress) onProgress({ phase, source, target, completed: results.length, total, ...details });
   };
-  let flags = null, flagsError = null;
-  try { flags = await dataFlags(); }
-  catch (error) { flagsError = error; }
+  const flags = await dataFlags({ required: true }).catch(() => null);
   multiConnectCheck(isStale);
-  const blocked = flags && flags.byNumber instanceof Map ? flags.byNumber : new Map();
-  if (!flagsError && (!flags || !(flags.byNumber instanceof Map))) {
-    flagsError = new Error("Couldn't load this release's identity flags. Retry the search.");
+  if (!(flags?.byNumber instanceof Map)) {
+    // A group-wide failure is reported once in the UI. Keep the engine's
+    // per-pair error contract without resolving institutions or reading paths.
+    const note = "Couldn't load identity flags. No pairs were checked. Press Connect all to retry.";
+    for (let source = 0; source < selected.length; source++) {
+      for (let target = source + 1; target < selected.length; target++) {
+        const result = { source, target, status: 'error', reason: 'flags', steps: [], hops: null, note };
+        results.push(result);
+        if (onResult) await onResult(result);
+        multiConnectCheck(isStale);
+      }
+    }
+    return results;
   }
+  const blocked = flags.byNumber;
   const resolved = [], seedNames = new Map();
   // Resolve pools once, even if one endpoint fails. Its other pairs can still
   // complete, and no live name lookup can substitute a different researcher.
@@ -1781,7 +1790,7 @@ async function searchConnectGroup(meta, endpoints, { isStale = () => false, onPr
       const a = resolved[source], b = resolved[target];
       const result = { source, target, status: 'error', steps: [], hops: null, note: '' };
       try {
-        const error = a.error || b.error || flagsError;
+        const error = a.error || b.error;
         if (error) throw error;
         const notes = endpointNotes(a, b);
         if (!a.nodes.length || !b.nodes.length) {
@@ -2095,6 +2104,7 @@ async function connectGroupInBrowser(meta, endpoints, gen) {
       },
       async onResult(result) {
         if (stale()) return;
+        if (result.reason === "flags") throw new Error(result.note);
         group.results.push(result);
         refreshConnectGroupResults();
         await renderConnectGroup(group.results, endpoints, gen, group.focused);
@@ -3017,19 +3027,40 @@ async function fetchConnectStartName(id) {
 // sharing it. split: a common-name profile OpenAlex has broken up since the
 // snapshot. notPerson: an organization, team, typesetter or placeholder. The
 // info card says so, and Connect routes around them when it can. Loaded on
-// first use; without the file there are simply no flags.
+// first use. Cards and ordinary pairs can continue without the file, but
+// groups promise to exclude flagged profiles and require a complete load.
 const FLAGS_RELEASE = "2026-09-23";
-const FLAGS_URL = new URL(`flags-${FLAGS_RELEASE}.json`, location.href).href;
+// The repo preview serves /web/dev.html alongside /docs/. Published pages
+// serve the flags next to index.html.
+const FLAGS_URL = new URL(`flags-${FLAGS_RELEASE}.json`,
+  location.pathname === "/web/dev.html" ? new URL("../docs/", location.href) : location.href).href;
 const FLAG_ID_BASE = 5_000_000_000;   // the paths manifest's id_base; flags store ids minus it
 let dataFlagsPromise = null;
-function dataFlags() {
+function dataFlags({ required = false } = {}) {
   if (!dataFlagsPromise) {
     dataFlagsPromise = fetchJsonOr404(FLAGS_URL).then(raw => {
       const byNumber = new Map(), byId = new Map();
-      for (const [kind, cols] of Object.entries((raw && raw.flags) || {})) {
+      // export_flags.py always writes all three groups, including zero-length
+      // columns. A 404, mismatched release or partial payload must be retried.
+      const columns = {
+        merged: ["n", "id", "peak", "year"],
+        split: ["n", "id", "then", "now"],
+        notPerson: ["n", "id"]
+      };
+      if (raw?.release !== FLAGS_RELEASE) throw new Error("Missing or mismatched flags release");
+      if (Object.keys(raw.flags || {}).some(kind => !Object.hasOwn(columns, kind))) {
+        throw new Error("Unknown profile flag type");
+      }
+      for (const [kind, fields] of Object.entries(columns)) {
+        const cols = raw.flags?.[kind];
+        if (!fields.every(key => Array.isArray(cols?.[key]) && cols[key].length === cols.n.length &&
+            cols[key].every(value => Number.isSafeInteger(value) && value >= 0))) {
+          throw new Error("Invalid identity flag columns");
+        }
         for (let i = 0; i < cols.n.length; i++) {
+          if (byNumber.has(cols.n[i]) || byId.has(cols.id[i])) throw new Error("Duplicate identity flag");
           const flag = { kind };
-          for (const [k, v] of Object.entries(cols)) if (k !== "n" && k !== "id") flag[k] = v[i];
+          for (const k of fields) if (k !== "n" && k !== "id") flag[k] = cols[k][i];
           byNumber.set(cols.n[i], flag);
           byId.set(cols.id[i], flag);
         }
@@ -3037,7 +3068,14 @@ function dataFlags() {
       return { byNumber, byId };
     }).catch(() => { dataFlagsPromise = null; return { byNumber: new Map(), byId: new Map() }; });
   }
-  return dataFlagsPromise;
+  // Only failed loads are evicted. A card can share a request with a group,
+  // but the group must never use its fallback, even if a retry has begun.
+  const request = dataFlagsPromise;
+  if (!required) return request;
+  return request.then(flags => {
+    if (request !== dataFlagsPromise) throw new Error("Identity flags unavailable");
+    return flags;
+  });
 }
 function flagForId(flags, bareId) {
   return flags.byId.get(Number(String(bareId).replace(/^A/, "")) - FLAG_ID_BASE);

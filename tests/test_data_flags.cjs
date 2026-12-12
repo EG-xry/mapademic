@@ -41,7 +41,7 @@ test('flags load once, from next to the page, keyed by author number and by id',
   assert.equal(h.context.flagForId(flags, 'A5000000999'), undefined);
   // top-level const is not a property of the context's global object: read it as an expression
   assert.equal(vm.runInContext('FLAGS_URL', flagsHarness(undefined, 'http://localhost:8124/web/dev.html').context),
-    'http://localhost:8124/web/flags-2026-09-23.json');
+    'http://localhost:8124/docs/flags-2026-09-23.json');
 });
 test('a missing file means no flags, and a failed load is retried', async () => {
   let n = 0;
@@ -51,6 +51,18 @@ test('a missing file means no flags, and a failed load is retried', async () => 
   const second = await h.context.dataFlags();
   assert.equal(second.byId.size, 0);
   assert.equal(n, 2);
+});
+test('a shared failure is optional for cards but required group loads reject and can retry', async () => {
+  let calls = 0;
+  const h = flagsHarness(async () => ++calls === 1 ? null : raw);
+  const card = h.context.dataFlags();
+  const group = h.context.dataFlags({ required: true });
+  assert.equal((await card).byNumber.size, 0);
+  await assert.rejects(group, /flags unavailable/i);
+  assert.equal(calls, 1);
+  const retry = await h.context.dataFlags({ required: true });
+  assert.equal(retry.byNumber.get(10).kind, 'merged');
+  assert.equal(calls, 2);
 });
 test('the busiest affiliation year comes from the live record', () => {
   const { context } = flagsHarness();
