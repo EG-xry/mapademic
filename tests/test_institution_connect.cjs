@@ -352,7 +352,11 @@ test('avoiding profiles matches an independent BFS over the remaining graph', as
     if (path) for (const u of path.slice(1, -1)) assert.ok(!avoid.has(u));
   }
 });
-const mergedFlags = { flags: { merged: { n: [2], id: [12], peak: [40], year: [2020] } } };
+const mergedFlags = { release: '2026-09-23', flags: {
+  merged: { n: [2], id: [12], peak: [40], year: [2020] },
+  split: { n: [], id: [], then: [], now: [] },
+  notPerson: { n: [], id: [] },
+} };
 function flaggedConnect(cleanResult) {
   const calls = [];
   const h = connectHarness({

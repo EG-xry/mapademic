@@ -127,3 +127,77 @@ test('automatic institution representatives exclude every flagged profile while 
  const empty=(await c.searchConnectGroup(meta,[{id:'I6',members:[9]},...endpoints('A2')]))[0];
  assert.equal(empty.status,'unavailable');assert.match(empty.note,/flags|flagged/);assert.doesNotMatch(empty.note,/quarantined|unresolved/);
 });
+
+// Exercise the HTTP gateway and release decoder together with the group
+// engine. Mocking dataFlags itself misses its best-effort fallback for cards.
+function releaseHarness(responses) {
+  const requested = [];
+  const { c, calls } = harness({
+    URL, location: new URL('https://mapademic.app/'),
+    fetch: async url => {
+      requested.push(url);
+      const response = responses.shift();
+      return typeof response === 'number'
+        ? new Response(null, { status: response })
+        : new Response(JSON.stringify(response));
+    },
+  });
+  const gateway = html.slice(html.indexOf('function fetchJsonOr404('), html.indexOf('function cacheUnlessFailed('));
+  const loader = html.slice(html.indexOf('// ---- R46: data flags ----'), html.indexOf('// ---- End data flags ----'));
+  vm.runInContext(gateway + loader, c);
+  return { c, calls, requested };
+}
+
+const release = { release: '2026-09-23', flags: {
+  merged: { n: [2], id: [12], peak: [40], year: [2020] },
+  split: { n: [], id: [], then: [], now: [] },
+  notPerson: { n: [], id: [] },
+} };
+
+test('group flag failures skip endpoint and graph reads, then retry with real exclusions', async () => {
+  const badColumn = merged => ({ ...release, flags: { ...release.flags, merged: { ...release.flags.merged, ...merged } } });
+  for (const bad of [404, 503, {}, { ...release, release: 'older' }, { ...release, flags: {} },
+    { ...release, flags: { ...release.flags, unexpected: { n: [3], id: [13] } } },
+    badColumn({ id: [] }), badColumn({ n: ['2'] }), badColumn({ n: [-1] })]) {
+    const { c, calls, requested } = releaseHarness([bad, release]);
+    const group = endpoints('A1', 'A3', 'A4');
+    const failed = await c.searchConnectGroup(meta, group);
+    assert.equal(failed.length, 3);
+    assert.ok(failed.every(r => r.status === 'error' && /identity flags.*retry/i.test(r.note)));
+    assert.equal(calls.resolve.length, 0);
+    assert.equal(calls.searches.length, 0);
+    const retried = await c.searchConnectGroup(meta, group);
+    assert.deepEqual(plain(retried.map(r => r.status)), ['not-found', 'not-found', 'found']);
+    assert.equal(requested.length, 2);
+  }
+});
+
+test('valid empty flag columns are cached and allow group searches', async () => {
+  const empty = { ...release, flags: { ...release.flags, merged: { n: [], id: [], peak: [], year: [] } } };
+  const { c, requested } = releaseHarness([empty]);
+  await c.dataFlags();
+  const result = await c.searchConnectGroup(meta, endpoints('A1', 'A3'));
+  assert.equal(result[0].status, 'found');
+  assert.equal(requested.length, 1);
+});
+
+test('group UI gives one actionable retry after a flag outage and keeps the selection', async () => {
+  const { c } = releaseHarness([503, release]);
+  const statuses = [];
+  Object.assign(c, {
+    clearSearchAndRays() {}, writeHash() {}, refreshConnectGroupResults() {},
+    frameConnectGroup() {}, renderConnectGroup() {}, setPathStatus: text => statuses.push(text),
+    connectInputs: {}, connectStop: {}, pathGen: 1,
+  });
+  vm.runInContext(html.slice(html.indexOf('async function connectGroupInBrowser('),
+    html.indexOf('// ---- End multi-connect controls ----')), c);
+  const group = endpoints('A1', 'A3', 'A4');
+  await c.connectGroupInBrowser(meta, group, 1);
+  assert.equal(statuses.length, 1);
+  assert.match(statuses[0], /identity flags.*Connect all to retry/);
+  assert.equal(c.connectStop.hidden, true);
+  assert.equal(c.activeConnectGroup.results.length, 0);
+  assert.equal(c.activeConnectGroup.endpoints, group);
+  await c.connectGroupInBrowser(meta, group, ++c.pathGen);
+  assert.match(statuses.at(-1), /1 of 3 pairs connected/);
+});
