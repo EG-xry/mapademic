@@ -186,14 +186,15 @@ test('Connect captions distinguish namesakes and clear when the input changes', 
   vm.runInContext(section('function syncConnectContext(', 'function syncConnectGroupUI('), c);
   const input = { id: 'extra', after: el => elements.set(el.id, el),
     setAttribute(key, value) { this[key] = value; } };
-  c.syncConnectContext(input, { name:'Lee', id:'A12', institution:'Utrecht' });
+  const lookup = { institutionFor: id => id.startsWith('A') ? 'Utrecht' : null };
+  c.syncConnectContext(input, { name:'Lee', id:'A12' }, lookup);
   const caption = elements.get(input['aria-describedby']);
   assert.equal(caption.textContent, 'Last known: Utrecht · A12');
-  c.syncConnectContext(input, { name:'Lee', id:'A15', institution:'Utrecht' });
+  c.syncConnectContext(input, { name:'Lee', id:'A15' }, lookup);
   assert.match(caption.textContent, /A15$/);
   c.syncConnectContext(input, null);
   assert.equal(caption.textContent, '');
-  c.syncConnectContext(input, { id:'M12', name:'Lee' });
+  c.syncConnectContext(input, { id:'M12', name:'Lee' }, lookup);
   assert.equal(caption.textContent, 'M12');
   assert.equal(elements.size, 1);
 });
