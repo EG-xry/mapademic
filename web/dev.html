@@ -170,6 +170,8 @@
     .row.researcher .meta { display: flex; justify-content: space-between; gap: 8px;
                             color: #888; font-size: 11px; margin-top: 1px; }
     .row.researcher .inst { min-width: 0; }
+    .row.researcher .identity-note { float: right; margin-left: 6px; font-size: 11px;
+                                     line-height: 1.45; color: #f4c888; }
     .row.researcher .inst.unknown { color: #666; font-style: italic; }
     .row.researcher .n { flex: none; }
     .dd-note { padding: 5px 10px 2px; color: #777; font-size: 11px; }
@@ -1406,6 +1408,21 @@ function researcherRow(e, active, onPick) {
   row.className = "row researcher" + (active ? " active" : "");
   const name = document.createElement("div");
   name.className = "name"; name.textContent = e[1];
+  // A slow response belongs to this row only. Never re-sort the dropdown
+  // under the pointer or wait for a flag download before showing matches.
+  dataFlags().then(flags => {
+    if (!row.isConnected) return;
+    const flag = flagForId(flags, stripId(e[2]));
+    if (!flag) return;
+    const note = document.createElement("span");
+    note.className = "identity-note";
+    note.textContent = ({
+      merged: "Possible mix-up", split: "Profile split", notPerson: "May be a group",
+      quarantined: "Identity unclear"
+    })[flag.kind] || "Check identity";
+    note.title = profileNote(flag, null) || note.textContent;
+    name.prepend(note);
+  }).catch(() => {});  // Optional context only. A missing warning never certifies identity.
   const institution = entryInstitution(e);
   const inst = document.createElement("span");
   inst.className = institution ? "inst" : "inst unknown";

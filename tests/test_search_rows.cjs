@@ -18,8 +18,8 @@ class FakeElement {
   append(...kids) { this.children.push(...kids); }
   addEventListener(type, fn) { this.listeners[type] = fn; }
 }
-function rows() {
-  const context = vm.createContext({ document: { createElement: tag => new FakeElement(tag) } });
+function rows(overrides = {}) {
+  const context = vm.createContext({ dataFlags: async () => null, ...overrides, document: { createElement: tag => new FakeElement(tag) } });
   vm.runInContext(rowsCode, context);
   return context;
 }
@@ -61,4 +61,26 @@ test('picking a row hands back the entry, so selections stay tied to OpenAlex id
 test('the caption names the institution as last known in the snapshot', () => {
   const { researcherNote } = rows();
   assert.match(researcherNote().textContent, /last-known institutions in the snapshot/i);
+});
+
+test('profile notices follow exact IDs, preserve selection, and ignore detached rows', async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const { researcherRow } = rows({
+    dataFlags: () => pending, stripId: id => id.split('/').pop(),
+    flagForId: (flags, id) => flags.get(id), profileNote: f => 'Details for ' + f.kind
+  });
+  let choice;
+  const rendered = ['A1', 'A2', 'A3', 'A4', 'A5'].map(id => {
+    const row = researcherRow(['lee','Lee','https://openalex.org/' + id,0,0,7], false, e => { choice = e; });
+    row.isConnected = id !== 'A4';
+    row.children[0].prepend = note => { row.note = note; };
+    return row;
+  });
+  finish(new Map([['A1',{kind:'merged'}], ['A2',{kind:'split'}], ['A3',{kind:'notPerson'}], ['A4',{kind:'merged'}]]));
+  await pending;
+  assert.deepEqual(rendered.map(r => r.note?.textContent), ['Possible mix-up','Profile split','May be a group',undefined,undefined]);
+  assert.equal(rendered[0].note.title, 'Details for merged');
+  rendered[0].listeners.mousedown({ preventDefault() {} });
+  assert.equal(choice[2], 'https://openalex.org/A1');
 });
